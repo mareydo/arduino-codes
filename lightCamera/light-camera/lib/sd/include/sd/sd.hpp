@@ -2,29 +2,40 @@
 #include <cstdint>
 #include <esp_camera.h>
 
-#define VIDEO_FRAME_COUNT 5
-#define VIDEO_FPS_RATE 1 //10fps
-#define FPS_2_MS(ms) 1000.0/ms
-#define REQUIRED_BYTES VIDEO_FRAME_COUNT*25*1024 //TODO find better max jpeg size
+#include "dir_name/dir_name.hpp"
+
 class SD
 {
     private:
-        uint16_t actualDirName;
+        DirName actualDirName;
+        uint16_t actualFileName;
+        bool dirNameLoadedFromEEPROM;
+
         bool isConnected;
 
-        bool createFolder();
-        bool removeOldest();
+        void loadDirNameEEPROM();
+        void storeDirNameEEPROM();
+
+        bool loadDirNameFS();
+
+        void loadDirName();
+        void storeDirName();
 
         bool connect();
         void disconnect();
+
+        bool createDir();
+        bool removeOldest();
+
     public:
         explicit SD();
         SD(const SD& ) = delete;
         SD& operator=(const SD&) = delete;
 
-        bool isFull();
+        bool createDirAndConnect();
+        void closeDirAndDisconnect();
 
-        bool loadDirName();
-        bool storeDirName();
-        bool writeToFile(const camera_fb_t*, const uint16_t);
+        bool storeBuffer(const uint16_t, const uint8_t*);
+
+
 };
