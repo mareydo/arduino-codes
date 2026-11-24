@@ -25,11 +25,7 @@
 #define CAM_PIN_HREF    23
 #define CAM_PIN_PCLK    22
 
-#define VIDEO_FRAME_COUNT 5
-#define VIDEO_FPS_RATE 1 //10fps
-#define FPS_2_MS(ms) 1000.0/ms
-
-bool Camera::begin()
+bool Camera::init()
 {
     const camera_config_t config =
     {
@@ -63,10 +59,10 @@ bool Camera::begin()
         .fb_location = CAMERA_FB_IN_PSRAM,
         .grab_mode = CAMERA_GRAB_LATEST,//CAMERA_GRAB_LATEST. Sets when buffers should be filled
     };
-    return begin(config);
+    return init(config);
 }
 
-bool Camera::begin(const camera_config_t &config)
+bool Camera::init(const camera_config_t &config)
 {
     WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0); //disable brownout detector
     if(config.pin_pwdn != -1)
@@ -79,7 +75,7 @@ bool Camera::begin(const camera_config_t &config)
     esp_err_t err = esp_camera_init(&config);
     if (err != ESP_OK)
     {
-        DEBUG_PRINT("Init ended with error ");
+        DEBUG_PRINT("[Camera]: Init ended with error ");
         DEBUG_PRINTLN(err);
 
         return false;
@@ -98,7 +94,7 @@ camera_fb_t* Camera::obtainBuffer()
     fb = esp_camera_fb_get();
     if(!fb)
     {
-        DEBUG_PRINTLN("Camera capture failed");
+        DEBUG_PRINTLN("[Camera]: Camera capture failed");
         return nullptr;
     }
     return fb;
@@ -107,41 +103,4 @@ camera_fb_t* Camera::obtainBuffer()
 void Camera::releaseBuffer(camera_fb_t* fb)
 {
     esp_camera_fb_return(fb);
-}
-
-void Camera::recordTimelapse(SD& sd)
-{
-    unsigned long frameDuration = FPS_2_MS(VIDEO_FPS_RATE);
-
-    uint16_t frameCounter = 0;
-    while(1)
-    {
-        unsigned long now = millis();
-        static unsigned long lastTime = now;
-        unsigned long elapsed = now - lastTime;
-
-        if(elapsed > frameDuration )
-        {
-            camera_fb_t* fb = obtainBuffer();
-            if(!fb)
-            {
-                DEBUG_PRINTLN("Failed to obtain buffer");
-                return;
-            }
-            if(!sd.writeToFile(fb, frameCounter))
-            {
-                releaseBuffer(fb);
-                break;
-            }
-            releaseBuffer(fb);
-            DEBUG_PRINTLN("Made photo " + String(frameCounter));
-            ++frameCounter;
-            lastTime = now;
-        }
-        if(frameCounter >= VIDEO_FRAME_COUNT)
-        {
-            break;
-        }
-    }
-    return;
 }

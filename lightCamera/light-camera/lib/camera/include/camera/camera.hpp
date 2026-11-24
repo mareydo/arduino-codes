@@ -10,7 +10,11 @@ class Camera
         camera_fb_t* obtainBuffer();
         void releaseBuffer(camera_fb_t*);
     public:
-        bool begin();
-        bool begin(const camera_config_t&);
-        void recordTimelapse(SD&);
+        bool init();
+        bool init(const camera_config_t&);
+
+        template <typename SaveBufferCallback>
+        bool recordTimelapse(SaveBufferCallback&& storeBuffer);
 };
+
+#include "camera/camera.tcc"
