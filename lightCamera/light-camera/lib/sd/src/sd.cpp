@@ -6,21 +6,67 @@
 #include "debug/debugPrint.h"
 #include "sd/sd.hpp"
 
-SD::SD():actualDirName(-1), isConnected(false) {}
-
-bool SD::loadDirName()
+SD::SD()
+    : actualDirName("")
+    , actualFileName(0)
+    , dirNameLoadedFromEEPROM(false)
+    , isConnected(false) {}
+///////////////////////////////////////////////////////////////////////////////////////////////
+void SD::loadDirNameEEPROM()
 {
+    DEBUG_PRINT("from EEPROM: ");
     EEPROM.begin(1);
     actualDirName = EEPROM.read(0);
-    return true; //TODO
 }
-bool SD::storeDirName()
+void SD::storeDirNameEEPROM()
 {
-    EEPROM.write(0, actualDirName);
+    EEPROM.write(0, actualDirName.toUint());
     EEPROM.commit();
-    return true; //TODO
 }
 
+bool SD::loadDirNameFS()
+{
+    DEBUG_PRINT("from FS: ");
+    File root = SD_MMC.open("/");
+    if(!root){
+        DEBUG_PRINTLN("[SD]: Failed to open root");
+        return false;
+    }
+
+    File file = root.openNextFile();
+    while(file)
+    {
+        if(file.isDirectory())
+        {
+            DirName dirName(file.name());
+            // if is younger
+            if(dirName < actualDirName)
+            {
+                actualDirName = dirName;
+            }
+        }
+        file = root.openNextFile();
+    }
+    return true;
+}
+
+void SD::loadDirName()
+{
+    DEBUG_PRINT("[SD]: Loading Dir: ");
+    if(!loadDirNameFS())
+    {
+        loadDirNameEEPROM();
+        dirNameLoadedFromEEPROM = true;
+    }
+    DEBUG_PRINTLN(actualDirName.toString());
+}
+
+void SD::storeDirName()
+{
+    if(!dirNameLoadedFromEEPROM) { return; }
+    storeDirNameEEPROM();
+}
+///////////////////////////////////////////////////////////////////////////////////////////////
 bool SD::connect()
 {
     if(isConnected)
@@ -41,7 +87,6 @@ bool SD::connect()
     if(cardType == CARD_NONE)
     {
         DEBUG_PRINTLN("[SD]: No Card attached");
-        disconnect();
         return false;
     }
 
@@ -53,102 +98,124 @@ void SD::disconnect()
 {
     if(!isConnected) { return; }
     SD_MMC.end();
-    // TODO
-    gpio_reset_pin(gpio_num_t(PIN_SDA));
-    gpio_reset_pin(gpio_num_t(PIN_SCL));
     isConnected = false;
-    DEBUG_PRINTLN("SD Disconnected");
+    DEBUG_PRINTLN("[SD]:  Disconnected");
 }
-
-bool SD::createFolder()
+///////////////////////////////////////////////////////////////////////////////////////////////
+bool SD::createDir()
 {
     ++actualDirName;
-    fs::FS &fs = SD_MMC;
-    if(!fs.mkdir("/" + String(actualDirName)))
+
+    if(!SD_MMC.mkdir("/" + actualDirName.toString()))
     {
         DEBUG_PRINTLN("[SD]: Cannot create directory");
         return false;
     }
 
-    DEBUG_PRINTLN("[SD]: Created directory: /" + String(actualDirName));
+    DEBUG_PRINTLN("[SD]: Created directory: /" + actualDirName.toString());
+    actualFileName=0;
     return true;
 }
+
 bool SD::removeOldest()
 {
-    uint16_t dirNumber = 0;
-    fs::FS &fs = SD_MMC;
-    while(dirNumber <= actualDirName)
-    {
-
-        DEBUG_PRINTLN("[SD]: Checking" + String(dirNumber));
-        DEBUG_PRINTLN("[SD]: Exists: " + String(fs.exists("/" + String(dirNumber))));
-
-        if(fs.exists("/"+String(dirNumber)))
-        {
-
-            DEBUG_PRINTLN("[SD]: Removing " + String(dirNumber));
-
-            fs.rmdir(String(dirNumber).c_str());
-            return true;
-        }
-        ++ dirNumber;
+    File root = SD_MMC.open("/");
+    if(!root){
+        DEBUG_PRINTLN("[SD]: Failed to open root");
+        return false;
     }
 
-    DEBUG_PRINTLN("[SD]: Cannot find Oldest folder");
-    return false;
+    File file = root.openNextFile();
+    DirName oldestDirName = actualDirName;
+    while(file)
+    {
+        if(file.isDirectory())
+        {
+            DirName dirName = file.name();
+            if(dirName > oldestDirName)
+            {
+                oldestDirName = dirName;
+            }
+        }
+        file = root.openNextFile();
+    }
+    if(!SD_MMC.rmdir("/" + oldestDirName.toString()))
+    {
+        DEBUG_PRINTLN("[SD]: Failed to Remove Dir: " + oldestDirName.toString());
+        return false;
+    }
+    DEBUG_PRINTLN("[SD]: Removed Dir: " + oldestDirName.toString());
+    return true;
 }
-//TODO: can be deleted
-bool SD::isFull()
-{
-    if(!connect()) { return false; }
-
-    DEBUG_PRINT("[SD]: Free space: ");
-    DEBUG_PRINTLN(SD_MMC.totalBytes() - SD_MMC.usedBytes());
-
-    bool retVal = SD_MMC.totalBytes() - SD_MMC.usedBytes() < REQUIRED_BYTES;
-    disconnect();
-    return retVal;
-}
-bool SD::writeToFile(const camera_fb_t* buffer, const uint16_t frameNumber)
+///////////////////////////////////////////////////////////////////////////////////////////////
+bool SD::storeBuffer(const uint16_t bufferSize, const uint8_t* buffer)
 {
     if(buffer == nullptr)
     {
         DEBUG_PRINTLN("[SD]: Write to file camera buffer is null");
         return false;
     }
-    if(!connect()) { return false; }
-    fs::FS &fs = SD_MMC;
-    if(frameNumber == 0)
-    {
-        if(!createFolder())
-        {
-            disconnect();
-            return false;
-        }
-    }
-    String fullPath = "/" + String(actualDirName) + "/" + String(frameNumber) + ".jpeg";
-    File file = fs.open(fullPath.c_str(), FILE_WRITE);
+    // open and create
+    String fullPath = "/" + actualDirName.toString() + "/" + String(actualFileName) + ".jpeg";
+    File file = SD_MMC.open(fullPath.c_str(), FILE_WRITE);
     if(!file)
     {
         DEBUG_PRINTLN("[SD]: Cannot open file " + fullPath);
-        disconnect();
         return false;
     }
-    if(SD_MMC.totalBytes() - SD_MMC.usedBytes() < buffer->len)
+    // check if whole buffer fits
+    if(SD_MMC.totalBytes() - SD_MMC.usedBytes() < bufferSize)
     {
         if(!removeOldest())
         {
             file.close();
-            disconnect();
             return false;
         }
     }
+    // Write file
+    uint16_t totalBytes = bufferSize;
+    uint16_t bytesWritten = 0;
+    const uint16_t chunk = 1024;
 
-    DEBUG_PRINTLN("[SD]: Storing file " + fullPath);
-    file.write(buffer->buf, buffer->len);
-    delay(500);
-    file.flush();
+    while (bytesWritten < totalBytes)
+    {
+        uint16_t toWrite = totalBytes - bytesWritten;
+        if(toWrite > chunk)
+        {
+            toWrite = chunk;
+        }
+        uint16_t written = file.write(buffer + bytesWritten, toWrite);
+        if (written != toWrite)
+        {
+            DEBUG_PRINTLN("[SD]: Write error occurred");
+            break;
+        }
+        bytesWritten += written;
+    }
+
     file.close();
+    //file.flush();
+
+    if (bytesWritten != totalBytes)
+    {
+        DEBUG_PRINTLN("[SD]: Failed to Stored file " + fullPath);
+        return false;
+    }
+
+
+    return true;
+}
+///////////////////////////////////////////////////////////////////////////////////////////////
+bool SD::createDirAndConnect()
+{
+    if(!connect()) { return false; }
+    loadDirName();
+    if(!createDir()) { return false; }
+
+    return true;
+}
+void SD::closeDirAndDisconnect()
+{
+    actualFileName = 0;
     disconnect();
-    return true; // TODO
 }
